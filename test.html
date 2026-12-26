@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Test oglindire</title>
+<style>
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; min-height: 100vh; padding: 24px; background: #0d1110; color: #edf2f0;
+  font: 20px/1.45 system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+}
+main { max-width: 1100px; margin: 0 auto; }
+h1 { font-size: 30px; margin: 0 0 16px; }
+p { margin: 0 0 16px; }
+button, input { font: inherit; border-radius: 16px; min-height: 64px; padding: 0 24px; }
+button { background: #58c9ac; color: #06211a; border: 0; font-weight: 600; cursor: pointer; margin: 0 10px 12px 0; }
+button.alt { background: #1a211f; color: inherit; border: 1px solid #4a5753; }
+button:disabled { opacity: .5; }
+input { width: 240px; display: block; margin: 6px 0 16px; background: #1a211f; color: inherit;
+  border: 1px solid #4a5753; font-size: 32px; letter-spacing: 4px; }
+:focus-visible { outline: 4px solid #58c9ac; outline-offset: 3px; }
+#code { font-size: 88px; line-height: 1.1; font-weight: 300; letter-spacing: 10px; margin: 0 0 16px; }
+video, canvas { display: block; width: 100%; max-height: 58vh; object-fit: contain; background: #000; border-radius: 16px; }
+.status { font-size: 24px; font-weight: 600; margin: 16px 0; }
+.ok { color: #58c9ac; }
+.bad { color: #ff8a80; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 24px; margin: 0; }
+dt { color: #9aa8a3; }
+dd { margin: 0; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<main>
+<section id="pick">
+  <h1>Test oglindire: ce ecran e acesta?</h1>
+  <button id="asCar" type="button">Mașina</button>
+  <button id="asPhone" type="button">iPhone-ul</button>
+</section>
+
+<section id="car" hidden>
+  <h1>Mașina</h1>
+  <div id="pair">
+    <p>Deschide aceeași pagină pe iPhone, alege „iPhone-ul” și scrie codul:</p>
+    <div id="code">······</div>
+  </div>
+  <video id="video" muted autoplay playsinline hidden></video>
+  <p class="status" id="carStatus" role="status">Pregătesc codul…</p>
+  <dl id="stats" hidden>
+    <dt>Întârziere imagine</dt><dd id="sDelay">–</dd>
+    <dt>Cadre pe secundă</dt><dd id="sFps">–</dd>
+    <dt>Rezoluție</dt><dd id="sSize">–</dd>
+    <dt>Tip conexiune</dt><dd id="sType">–</dd>
+    <dt>Durata testului</dt><dd id="sTime">–</dd>
+  </dl>
+</section>
+
+<section id="phone" hidden>
+  <h1>iPhone</h1>
+  <form id="phoneForm">
+    <label>Codul de pe ecranul mașinii<input id="fCode" inputmode="numeric" maxlength="6" autocomplete="off"></label>
+    <button id="go">Pornește testul</button>
+    <button id="goCam" class="alt" type="button">A doua încercare, cu acces la cameră</button>
+  </form>
+  <p>Folosește a doua variantă doar dacă prima nu merge. iPhone-ul își arată adresa din rețea numai
+    după ce permiți camera. Imaginea camerei nu e trimisă nicăieri.</p>
+  <p class="status" id="phoneStatus" role="status"></p>
+  <canvas id="canvas" width="1280" height="720" hidden></canvas>
+</section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"
+  integrity="sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR" crossorigin="anonymous"></script>
+<script>
+const $ = id => document.getElementById(id);
+const PREFIX = 'panou-masina-test-';
+/* Doar STUN, fără TURN: imaginea nu poate trece printr-un server, deci testul arată conexiunea directă */
+const OPTIONS = { config: { iceServers: [{ urls: 'stun:eu-0.turn.peerjs.com:3478' }] } };
+const TIMEOUT = 25000;
+
+/* Ora telefonului e desenată în imagine ca 24 de pătrate + 4 de control, iar mașina o citește */
+const BITS = 24, CELLS = 28, CELL = 40, BAR_X = 80, BAR_Y = 640, BAR_H = 60, WRAP = 2 ** BITS;
+const checksum = v => { let c = 5; for (let i = 0; i < BITS; i += 4) c ^= (v >> i) & 15; return c; };
+
+function status(el, text, kind) {
+  el.textContent = text;
+  el.className = 'status' + (kind ? ' ' + kind : '');
+}
+function explain(error) {
+  if (error.type === 'peer-unavailable') return 'Cod negăsit. Verifică dacă e codul afișat acum în mașină.';
+  if (error.type === 'browser-incompatible') return 'Browserul nu suportă WebRTC. Oglindirea directă nu e posibilă aici.';
+  if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(error.type))
+    return 'Nu ajung la serviciul PeerJS. Verifică internetul și reîncarcă pagina.';
+  return 'Eroare: ' + (error.type || error.message);
+}
+function ready(el) {
+  if (!window.Peer) { status(el, 'Biblioteca de test nu s-a încărcat. Verifică internetul și reîncarcă.', 'bad'); return false; }
+  if (!window.RTCPeerConnection) { status(el, explain({ type: 'browser-incompatible' }), 'bad'); return false; }
+  return true;
+}
+
+/* ---------- Mașina ---------- */
+function startCar() {
+  $('pick').hidden = true; $('car').hidden = false;
+  const out = $('carStatus');
+  if (!ready(out)) return;
+  const code = String(100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 900000);
+  const peer = new Peer(PREFIX + code, OPTIONS);
+  let call, timer, statsTimer, startedAt = 0, offset = null, bestRtt = Infinity, delays = [];
+
+  peer.on('open', () => { $('code').textContent = code; status(out, 'Aștept telefonul…'); });
+  peer.on('error', e => status(out, explain(e), 'bad'));
+
+  peer.on('connection', conn => {
+    conn.on('open', () => {
+      const ping = setInterval(() => conn.open && conn.send({ ping: Date.now() }), 500);
+      conn.on('close', () => clearInterval(ping));
+    });
+    conn.on('data', d => {
+      if (!d || !Number.isFinite(d.ping) || !Number.isFinite(d.at)) return;
+      const now = Date.now(), rtt = now - d.ping;
+      if (rtt < bestRtt) { bestRtt = rtt; offset = d.at - (d.ping + now) / 2; }
+    });
+  });
+
+  peer.on('call', incoming => {
+    if (call) call.close();
+    clearTimeout(timer); clearInterval(statsTimer);
+    call = incoming; startedAt = 0; offset = null; bestRtt = Infinity; delays = [];
+    const current = incoming;
+    status(out, 'Telefonul a sunat. Încerc conexiunea directă…');
+    timer = setTimeout(() => {
+      if (call === current && !startedAt) status(out, 'NU MERGE: imaginea nu a ajuns în 25 de secunde.', 'bad');
+    }, TIMEOUT);
+    current.on('stream', stream => {
+      const video = $('video');
+      video.srcObject = stream;
+      video.hidden = false;
+      video.play().catch(() => { if (!startedAt) status(out, 'Atinge ecranul pentru a porni imaginea.'); });
+    });
+    current.on('close', () => {
+      if (call !== current) return;
+      clearInterval(statsTimer); clearTimeout(timer);
+      if (startedAt) status(out, 'Conexiunea s-a închis. Valorile de mai jos sunt ultimele măsurate.');
+    });
+    current.answer();
+    statsTimer = setInterval(() => showStats(current), 1000);
+  });
+
+  document.addEventListener('click', () => { if ($('video').srcObject) $('video').play().catch(() => {}); });
+
+  const reader = document.createElement('canvas');
+  reader.width = CELLS; reader.height = 1;
+  const ctx = reader.getContext('2d', { willReadFrequently: true });
+  function readDelay() {
+    const v = $('video');
+    if (!v.videoWidth || offset === null) return;
+    const k = v.videoWidth / 1280;
+    /* Doar mijlocul benzii; micșorat la un pixel pe pătrat */
+    ctx.drawImage(v, BAR_X * k, (BAR_Y + 15) * k, CELLS * CELL * k, (BAR_H - 30) * k, 0, 0, CELLS, 1);
+    const px = ctx.getImageData(0, 0, CELLS, 1).data;
+    let value = 0, check = 0;
+    for (let i = 0; i < BITS; i++) if (px[i * 4 + 1] > 127) value |= 1 << i;
+    for (let i = 0; i < 4; i++) if (px[(BITS + i) * 4 + 1] > 127) check |= 1 << i;
+    if (check !== checksum(value)) return;
+    let d = (Math.round(Date.now() + offset) % WRAP - value + WRAP) % WRAP;
+    if (d > WRAP / 2) d -= WRAP;
+    if (d > -100 && d < 10000) { delays.push(Math.max(0, d)); if (delays.length > 50) delays.shift(); }
+  }
+  setInterval(readDelay, 100);
+
+  let lastFrames = 0, lastAt = 0;
+  async function showStats(current) {
+    const pc = current.peerConnection;
+    if (!pc) return;
+    const report = await pc.getStats();
+    if (call !== current) return;
+    let inbound, pairId;
+    report.forEach(s => {
+      if (s.type === 'inbound-rtp' && s.kind === 'video') inbound = s;
+      if (s.type === 'transport' && s.selectedCandidatePairId) pairId = s.selectedCandidatePairId;
+    });
+    if (!inbound || !inbound.framesDecoded) return;
+    if (!startedAt) {
+      startedAt = Date.now(); lastFrames = 0; lastAt = 0;
+      clearTimeout(timer);
+      $('pair').hidden = true; $('stats').hidden = false;
+      status(out, 'MERGE: imaginea ajunge direct de la telefon.', 'ok');
+    }
+    if (lastAt) $('sFps').textContent = Math.round((inbound.framesDecoded - lastFrames) * 1000 / (inbound.timestamp - lastAt));
+    lastFrames = inbound.framesDecoded; lastAt = inbound.timestamp;
+    $('sSize').textContent = $('video').videoWidth + ' × ' + $('video').videoHeight;
+    $('sTime').textContent = Math.round((Date.now() - startedAt) / 1000) + ' s';
+    if (delays.length) {
+      const sorted = [...delays].sort((a, b) => a - b);
+      $('sDelay').textContent = Math.round(sorted[sorted.length >> 1]) + ' ms (maxim recent ' + Math.round(sorted.at(-1)) + ' ms)';
+    }
+    const pair = pairId && report.get(pairId);
+    if (pair) {
+      const local = report.get(pair.localCandidateId), remote = report.get(pair.remoteCandidateId);
+      const names = { host: 'rețea locală', prflx: 'descoperită direct', srflx: 'prin adresa de internet' };
+      const name = c => c ? names[c.candidateType] || c.candidateType : '?';
+      $('sType').textContent = 'mașină: ' + name(local) + ', telefon: ' + name(remote);
+    }
+  }
+}
+
+/* ---------- iPhone ---------- */
+let drawing = null;
+function animate() {
+  $('canvas').hidden = false;
+  if (drawing) return;
+  const c = $('canvas').getContext('2d');
+  let n = 0;
+  drawing = setInterval(() => {
+    const now = Date.now(), t = now / 1000;
+    n++;
+    c.fillStyle = '#10302a'; c.fillRect(0, 0, 1280, 720);
+    c.fillStyle = '#58c9ac';
+    c.beginPath(); c.arc(640 + 480 * Math.cos(t * 1.5), 330 + 180 * Math.sin(t * 3), 70, 0, 7); c.fill();
+    c.fillStyle = '#fff'; c.textAlign = 'center';
+    c.font = '600 90px system-ui, sans-serif'; c.fillText('Test ' + n, 640, 350);
+    const value = now % WRAP, all = [];
+    for (let i = 0; i < BITS; i++) all.push((value >> i) & 1);
+    for (let i = 0; i < 4; i++) all.push((checksum(value) >> i) & 1);
+    all.forEach((bit, i) => { c.fillStyle = bit ? '#fff' : '#000'; c.fillRect(BAR_X + i * CELL, BAR_Y, CELL, BAR_H); });
+  }, 1000 / 30);
+}
+
+let phonePeer = null, camera = null, attempt = 0;
+async function startPhone(useCamera) {
+  const out = $('phoneStatus'), code = $('fCode').value.trim();
+  if (!ready(out)) return;
+  if (!/^\d{6}$/.test(code)) { status(out, 'Scrie codul de 6 cifre din mașină.', 'bad'); return; }
+  if (!$('canvas').captureStream) { status(out, 'Browserul nu poate trimite animația. Folosește Safari actualizat.', 'bad'); return; }
+  const mine = ++attempt;
+  if (phonePeer) phonePeer.destroy();
+  if (camera) { camera.getTracks().forEach(t => t.stop()); camera = null; }
+  if (useCamera) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      if (mine !== attempt) { stream.getTracks().forEach(t => t.stop()); return; }
+      camera = stream;
+    }
+    catch { status(out, 'Accesul la cameră a fost refuzat.', 'bad'); return; }
+  }
+  animate();
+  const stream = $('canvas').captureStream(30);
+  status(out, 'Caut mașina…');
+  const peer = phonePeer = new Peer(OPTIONS);
+  const live = () => mine === attempt;
+  let connected = false;
+  const timer = setTimeout(() => {
+    if (live() && !connected) status(out, 'NU MERGE: nu s-a făcut conexiunea directă în 25 de secunde.', 'bad');
+  }, TIMEOUT);
+  peer.on('error', e => { if (live()) { clearTimeout(timer); status(out, explain(e), 'bad'); } });
+  peer.on('open', () => {
+    const conn = peer.connect(PREFIX + code);
+    conn.on('data', d => { if (d && Number.isFinite(d.ping)) conn.send({ ping: d.ping, at: Date.now() }); });
+    const call = peer.call(PREFIX + code, stream);
+    call.peerConnection.addEventListener('connectionstatechange', () => {
+      if (!live()) return;
+      const state = call.peerConnection.connectionState;
+      if (state === 'connected') {
+        connected = true; clearTimeout(timer);
+        status(out, 'Conectat. Rezultatul e pe ecranul mașinii. Ține pagina deschisă.', 'ok');
+      } else if (state === 'failed') {
+        clearTimeout(timer);
+        status(out, 'NU MERGE: conexiunea directă a eșuat.', 'bad');
+      } else if (state === 'connecting') status(out, 'Încerc conexiunea directă…');
+    });
+  });
+}
+$('phoneForm').onsubmit = e => { e.preventDefault(); startPhone(false); };
+$('goCam').onclick = () => startPhone(true);
+$('asCar').onclick = startCar;
+$('asPhone').onclick = () => { $('pick').hidden = true; $('phone').hidden = false; $('fCode').focus(); };
+</script>
+</body>
+</html>
