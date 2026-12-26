@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Panou mașină</title>
+<style>
+:root {
+  --bg: #eceeed; --card: #fff; --text: #16201d; --muted: #586560;
+  --line: #d3d9d6; --accent: #0b6b57; --on-accent: #fff; --danger: #b3261e;
+}
+:root[data-theme="dark"] {
+  --bg: #0d1110; --card: #1a211f; --text: #edf2f0; --muted: #9aa8a3;
+  --line: #2c3633; --accent: #58c9ac; --on-accent: #06211a; --danger: #ff8a80;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; min-height: 100vh; padding: 28px; background: var(--bg); color: var(--text);
+  font-family: system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+  display: flex; flex-direction: column; gap: 24px;
+}
+header { display: flex; justify-content: space-between; align-items: center; gap: 24px; flex-wrap: wrap; }
+#clock { font-size: 84px; line-height: 1; font-weight: 300; font-variant-numeric: tabular-nums; }
+#date { font-size: 22px; color: var(--muted); margin-top: 8px; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 4px solid var(--accent); outline-offset: 3px; }
+#weather {
+  background: none; border: 0; padding: 12px; text-align: right; border-radius: 16px; min-height: 80px;
+}
+#temp { font-size: 44px; font-weight: 400; }
+#wdesc { font-size: 20px; color: var(--muted); margin-top: 4px; }
+#grid {
+  flex: 1; display: grid; gap: 18px;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); grid-auto-rows: minmax(150px, 210px);
+}
+.tile {
+  background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 22px;
+  display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start;
+  text-decoration: none; color: inherit; font-size: 25px; font-weight: 600; text-align: left;
+  overflow-wrap: anywhere; width: 100%; height: 100%;
+}
+.tile:active { background: var(--accent); color: var(--on-accent); }
+.tile .icon { font-size: 46px; line-height: 1; }
+.editing .tile { border: 2px dashed var(--accent); }
+footer { display: flex; gap: 14px; justify-content: flex-end; flex-wrap: wrap; }
+.btn {
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  min-height: 64px; padding: 0 26px; font-size: 20px;
+}
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.btn.danger { color: var(--danger); margin-right: auto; }
+dialog {
+  border: 0; border-radius: 26px; padding: 30px; width: min(620px, 92vw);
+  background: var(--card); color: var(--text);
+}
+dialog::backdrop { background: rgb(0 0 0 / .6); }
+dialog h2 { margin: 0 0 20px; font-size: 28px; }
+label { display: block; font-size: 18px; color: var(--muted); margin-bottom: 16px; }
+input {
+  display: block; width: 100%; height: 64px; margin-top: 6px; padding: 0 18px; font-size: 22px;
+  color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 14px;
+}
+.actions { display: flex; gap: 12px; justify-content: flex-end; flex-wrap: wrap; }
+.error { color: var(--danger); font-size: 18px; min-height: 26px; margin: 0 0 12px; }
+#cityResults { display: grid; gap: 10px; margin-bottom: 16px; }
+#cityResults .btn { text-align: left; }
+@media (max-width: 600px) {
+  body { padding: 18px; }
+  #clock { font-size: 60px; }
+  #weather { text-align: left; padding: 0; }
+  #grid { grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .tile { font-size: 19px; padding: 16px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div><div id="clock"></div><div id="date"></div></div>
+  <button id="weather" type="button" aria-label="Vremea, apasă pentru a schimba orașul">
+    <div id="temp"></div><div id="wdesc"></div>
+  </button>
+</header>
+<main id="grid"></main>
+<footer>
+  <button class="btn" id="reset" type="button" hidden>Revino la butoanele inițiale</button>
+  <button class="btn" id="theme" type="button"></button>
+  <button class="btn" id="edit" type="button">Editează</button>
+</footer>
+
+<dialog id="linkDialog">
+  <form id="linkForm" novalidate>
+    <h2 id="linkTitle"></h2>
+    <label>Nume<input id="fName" maxlength="40" autocomplete="off"></label>
+    <label>Adresă web<input id="fUrl" inputmode="url" placeholder="exemplu.ro" autocomplete="off"></label>
+    <label>Pictogramă (emoji)<input id="fIcon" maxlength="8" autocomplete="off"></label>
+    <p class="error" id="linkError" role="alert"></p>
+    <div class="actions">
+      <button class="btn danger" id="del" type="button">Șterge</button>
+      <button class="btn" data-close type="button">Renunță</button>
+      <button class="btn primary">Salvează</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="cityDialog">
+  <form id="cityForm" novalidate>
+    <h2>Orașul pentru vreme</h2>
+    <label>Oraș<input id="fCity" autocomplete="off"></label>
+    <p class="error" id="cityError" role="alert"></p>
+    <div id="cityResults"></div>
+    <div class="actions">
+      <button class="btn" data-close type="button">Renunță</button>
+      <button class="btn primary">Caută</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const DEFAULTS = [
+  { name: 'Waze', icon: '🚗', url: 'https://www.waze.com/ro/live-map/' },
+  { name: 'Google Maps', icon: '🗺️', url: 'https://www.google.com/maps' },
+  { name: 'Stații de încărcare', icon: '⚡', url: 'https://www.google.com/maps/search/statii+incarcare+masini+electrice' },
+  { name: 'Planificator traseu EV', icon: '🔋', url: 'https://abetterrouteplanner.com/' },
+  { name: 'YouTube Music', icon: '🎵', url: 'https://music.youtube.com/' },
+  { name: 'Spotify', icon: '🎧', url: 'https://open.spotify.com/' },
+  { name: 'YouTube', icon: '▶️', url: 'https://www.youtube.com/' },
+  { name: 'Știri', icon: '📰', url: 'https://news.google.com/?hl=ro&gl=RO&ceid=RO:ro' }
+];
+
+function load(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+}
+function save(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* stocare indisponibilă */ }
+}
+
+/* Ceas */
+function tick() {
+  const now = new Date();
+  $('clock').textContent = now.toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit' });
+  $('date').textContent = now.toLocaleDateString('ro-RO', { weekday: 'long', day: 'numeric', month: 'long' });
+}
+tick();
+setInterval(tick, 1000);
+
+/* Temă: urmează mașina până când alegi manual */
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+let theme = load('theme', null);
+function applyTheme() {
+  const current = theme || (systemDark.matches ? 'dark' : 'light');
+  document.documentElement.dataset.theme = current;
+  $('theme').textContent = current === 'dark' ? 'Mod zi' : 'Mod noapte';
+}
+systemDark.addEventListener('change', applyTheme);
+$('theme').onclick = () => {
+  theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  save('theme', theme);
+  applyTheme();
+};
+applyTheme();
+
+/* Butoane */
+let links = load('links', DEFAULTS);
+if (!Array.isArray(links)) links = DEFAULTS;
+let editing = false;
+let editIndex = -1;
+
+function makeTile(tag, icon, name) {
+  const el = document.createElement(tag);
+  el.className = 'tile';
+  const i = document.createElement('span');
+  i.className = 'icon'; i.textContent = icon; i.setAttribute('aria-hidden', 'true');
+  const n = document.createElement('span');
+  n.textContent = name;
+  el.append(i, n);
+  return el;
+}
+function render() {
+  document.body.classList.toggle('editing', editing);
+  $('edit').textContent = editing ? 'Gata' : 'Editează';
+  $('reset').hidden = !editing;
+  const tiles = links.map((link, index) => {
+    const el = makeTile(editing ? 'button' : 'a', link.icon, link.name);
+    if (editing) el.onclick = () => openLink(index);
+    else el.href = link.url;
+    return el;
+  });
+  if (editing) {
+    const add = makeTile('button', '＋', 'Adaugă');
+    add.onclick = () => openLink(-1);
+    tiles.push(add);
+  }
+  $('grid').replaceChildren(...tiles);
+}
+function openLink(index) {
+  editIndex = index;
+  const link = links[index] || { name: '', url: '', icon: '' };
+  $('linkTitle').textContent = index < 0 ? 'Buton nou' : 'Modifică butonul';
+  $('fName').value = link.name;
+  $('fUrl').value = link.url;
+  $('fIcon').value = link.icon;
+  $('linkError').textContent = '';
+  $('del').hidden = index < 0;
+  $('linkDialog').showModal();
+}
+function parseUrl(text) {
+  const value = text.trim();
+  if (!value) return null;
+  try {
+    const url = new URL(/^[a-z][a-z\d+.-]*:/i.test(value) ? value : 'https://' + value);
+    return /^https?:$/.test(url.protocol) && url.hostname.includes('.') ? url.href : null;
+  } catch { return null; }
+}
+$('linkForm').onsubmit = event => {
+  event.preventDefault();
+  const name = $('fName').value.trim();
+  const url = parseUrl($('fUrl').value);
+  if (!name) { $('linkError').textContent = 'Scrie un nume pentru buton.'; return; }
+  if (!url) { $('linkError').textContent = 'Adresa nu e validă. Exemplu: exemplu.ro'; return; }
+  const link = { name, url, icon: $('fIcon').value.trim() || '🔗' };
+  links = editIndex < 0 ? [...links, link] : links.map((old, i) => i === editIndex ? link : old);
+  save('links', links);
+  $('linkDialog').close();
+  render();
+};
+$('del').onclick = () => {
+  links = links.filter((_, i) => i !== editIndex);
+  save('links', links);
+  $('linkDialog').close();
+  render();
+};
+$('reset').onclick = () => {
+  if (!confirm('Ștergi modificările și revii la butoanele inițiale?')) return;
+  links = DEFAULTS;
+  save('links', links);
+  render();
+};
+$('edit').onclick = () => { editing = !editing; render(); };
+document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
+render();
+
+/* Vreme: Open-Meteo, fără cont și fără cheie */
+let city = load('city', null);
+function describe(code) {
+  if (code === 0) return 'Senin';
+  if (code <= 2) return 'Parțial noros';
+  if (code === 3) return 'Noros';
+  if (code <= 48) return 'Ceață';
+  if (code <= 57) return 'Burniță';
+  if (code <= 67) return 'Ploaie';
+  if (code <= 77) return 'Ninsoare';
+  if (code <= 82) return 'Averse de ploaie';
+  if (code <= 86) return 'Averse de ninsoare';
+  return 'Furtună';
+}
+async function getJson(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  return response.json();
+}
+async function updateWeather() {
+  if (!city) {
+    $('temp').textContent = 'Vremea';
+    $('wdesc').textContent = 'Apasă și alege orașul';
+    return;
+  }
+  const requested = city;
+  try {
+    const data = await getJson('https://api.open-meteo.com/v1/forecast?latitude=' + requested.lat +
+      '&longitude=' + requested.lon + '&current=temperature_2m,weather_code');
+    if (requested !== city) return;
+    $('temp').textContent = Math.round(data.current.temperature_2m) + '°C';
+    $('wdesc').textContent = describe(data.current.weather_code) + ', ' + requested.name;
+  } catch {
+    if (requested !== city) return;
+    $('temp').textContent = '–';
+    $('wdesc').textContent = 'Vremea nu e disponibilă, ' + requested.name;
+  }
+}
+$('weather').onclick = () => {
+  $('fCity').value = city ? city.name : '';
+  $('cityError').textContent = '';
+  $('cityResults').replaceChildren();
+  $('cityDialog').showModal();
+};
+$('cityForm').onsubmit = async event => {
+  event.preventDefault();
+  const query = $('fCity').value.trim();
+  $('cityResults').replaceChildren();
+  if (query.length < 2) { $('cityError').textContent = 'Scrie numele orașului.'; return; }
+  $('cityError').textContent = '';
+  try {
+    const data = await getJson('https://geocoding-api.open-meteo.com/v1/search?count=4&language=ro&name=' +
+      encodeURIComponent(query));
+    if (!data.results?.length) { $('cityError').textContent = 'Nu am găsit orașul.'; return; }
+    $('cityResults').replaceChildren(...data.results.map(r => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn';
+      b.textContent = [r.name, r.admin1, r.country].filter(Boolean).join(', ');
+      b.onclick = () => {
+        city = { name: r.name, lat: r.latitude, lon: r.longitude };
+        save('city', city);
+        $('cityDialog').close();
+        updateWeather();
+      };
+      return b;
+    }));
+  } catch { $('cityError').textContent = 'Căutarea nu a mers. Verifică internetul.'; }
+};
+updateWeather();
+setInterval(updateWeather, 15 * 60 * 1000);
+</script>
+</body>
+</html>
